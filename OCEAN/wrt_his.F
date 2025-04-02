@@ -703,6 +703,45 @@ CR      write(*,*) 'wrt_his:  wrtU  ' MYID
 CR      write(*,*) 'wrt_his:  wrtV  ' MYID
       endif
 !
+!     STOGEN stochastic modeling components 
+!
+!QJ: check how to writte 1D variables
+#ifdef STO_XI1D
+!!- 1D stochastic field -- TBD -
+!      if (wrthis(indxXIsto1d)) then
+!        workr=sto_xi1d
+!        call fillvalue3d(workr,ncidhis,hisXIsto1d,indxXIsto1d,
+!     &        record,r3dvar,type)
+!CR      write(stdout,*) 'wrt_his:  wrtXIsto  ' MYID
+!      endif
+#endif /* STO_XI1D */
+!
+#ifdef STO_XI2D
+!- 2D stochastic field -
+      if (wrthis(indxXIsto2d)) then
+        work2d=sto_xi2d
+        ierr=nf_fwrite(work2d, ncidhis, hisXIsto2d, record, r2dvar)
+        if (ierr .ne. nf_noerr) then
+          lvar=lenstr(vname(1,indxXIsto2d))
+          MPI_master_only write(stdout,1)
+     &        vname(1,indxXIsto2d)(1:lvar), record, ierr
+     &           MYID
+          goto 99             !--> ERROR
+        endif
+CR      write(stdout,*) 'wrt_his:  wrtstoXI2d' MYID
+      endif
+#endif /* STO_XI2D */
+!
+#ifdef STO_XI3D
+!- 3D stochastic field -
+      if (wrthis(indxXIsto3d)) then
+        workr=sto_xi3d
+        call fillvalue3d(workr,ncidhis,hisXIsto3d,indxXIsto3d,
+     &        record,r3dvar,type)
+CR      write(stdout,*) 'wrt_his:    wrtstoXI3d' MYID
+      endif
+#endif /* STO_XI3D */
+!
 !     Tracer variables.
 !
 # ifdef TRACERS

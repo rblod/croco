@@ -462,6 +462,7 @@
       integer   NT, NTA, itemp, NTot
       integer   ntrc_temp, ntrc_salt, ntrc_pas, ntrc_bio, ntrc_sed
       integer   ntrc_subs, ntrc_substot
+      integer   ntrc_stogen
       integer   ntrc_mld
 !
 # ifdef TEMPERATURE
@@ -476,6 +477,11 @@
 # else
       parameter (ntrc_salt=0)
 # endif
+# ifdef STOGEN
+      parameter (ntrc_stogen=3)
+# else
+      parameter (ntrc_stogen=0)
+#endif
 #if defined DIAGNOSTICS_TS_MLD && defined DIAGNOSTICS_TS_MLD_CRIT
       parameter (ntrc_mld=3)
 # else

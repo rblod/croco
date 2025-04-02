@@ -19,11 +19,11 @@
 # include "compute_tile_bounds.h"
       trd=omp_get_thread_num()
       call bulk_flux_tile (Istr,Iend,Jstr,Jend,
-     &                               A2d(1,1,trd),A2d(1,2,trd))
+     &                               A2d(1,1,trd))
       return
       end
 
-      subroutine bulk_flux_tile (Istr,Iend,Jstr,Jend, aer,cer)
+      subroutine bulk_flux_tile (Istr,Iend,Jstr,Jend,aer)
       !
       !======================================================================
       !                 ***  SUBROUTINE  bulk_flux  ***
@@ -31,10 +31,14 @@
       !  air-sea fluxes for the specification of surface boundary conditions
       !=======================================================================
       !
+# ifdef STO_BULK_CD
+      USE stobulk         ! Stochastic parameterization of bulk formulation
+# endif
       implicit none
 # include "param.h"
 # include "grid.h"
 # include "ocean3d.h"
+# include "ocean2d.h"
 # include "forces.h"
 # include "scalars.h"
 # include "params_bulk.h"
@@ -116,7 +120,6 @@
 # endif
 !++ Local arrays
       REAL           ::  aer(PRIVATE_2D_SCRATCH_ARRAY)
-      REAL           ::  cer(PRIVATE_2D_SCRATCH_ARRAY)
 # ifdef CFB_STRESS
       REAL           ::  stau(PRIVATE_2D_SCRATCH_ARRAY)
 # endif
@@ -699,6 +702,12 @@
 !  Compute kinematic, surface wind stress (m2/s2).
 !======================================================================
 !
+#   ifdef STO_BULK_CD
+!     apply multiplicative noise to Cd
+      sto_xi2d=1.0
+      call sto_bulk_cd ( sto_xi2d )
+      call sto_bulk_cd ( cer )
+#   endif
 !$acc loop seq
       do j=jmin,jmax
 !$acc loop seq

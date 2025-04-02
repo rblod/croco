@@ -30,6 +30,17 @@
           USE pisces_ini     ! PISCES modules
           USE trcnam_pisces
 #endif
+#ifdef STOGEN
+          USE stomod         ! Stochastic module
+          USE stoexternal    ! Provide parameters to stochastic modules
+# if defined STO_BULK_CD || defined STO_STRESS
+          USE stobulk
+          USE stostress
+# endif
+#endif
+#ifdef ENSEMBLE
+          USE ensmpi         ! Ensemble module
+#endif
 #ifdef SUBSTANCE
           USE substance, ONLY : substance_read_alloc
           USE substance, ONLY : substance_surfcell
@@ -139,6 +150,17 @@
       call cpl_prism_init  ! In AGRIF case, cpl_prism_init is in zoom.F
 # elif defined AGRIF
       call Agrif_MPI_Init(MPI_COMM_WORLD)
+# endif
+!                                            
+!  ENSEMBLE: further split CROCO communicator
+!                                           
+# if defined ENSEMBLE                      
+#  if defined XIOS                       
+      mpi_comm_all = MPI_COMM_WORLD      
+#  else                                
+      mpi_comm_all = mpi_comm_world   ! true world communicator (keep lowercase to avoid cpp replacement!)
+#  endif                                                   
+      call ens_comm_set ( )                                  
 # endif
 #endif /* MPI */
 !
@@ -483,6 +505,17 @@ C$OMP PARALLEL DO PRIVATE(tile)
 !----------------------------------------------------------------------
 #ifdef SUBSTANCE
       call substance_surfcell
+#endif
+!
+!----------------------------------------------------------------------
+!  STOGEN: initialization
+!----------------------------------------------------------------------
+!
+#ifdef STOGEN
+      do tile=0,NSUB_X*NSUB_E-1
+        call ocean_2_stogen (tile)    ! provide parameters to STOGEN module
+        call sto_mod_init             ! initialize STOGEN module
+      enddo
 #endif
 !
 !----------------------------------------------------------------------
@@ -1006,6 +1039,9 @@ C$OMP PARALLEL DO PRIVATE(tile)            ! Stop timers and
         call stop_timers()
       enddo
       call closecdf
+#ifdef STOGEN
+      call sto_mod_finalize
+#endif
 #ifdef XIOS
       call iom_context_finalize( "crocox")   ! needed for XIOS+AGRIF
 #endif

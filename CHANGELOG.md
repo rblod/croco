@@ -6,6 +6,8 @@ Release changelog are available here : https://gitlab.inria.fr/croco-ocean/croco
 
 ### Added
 
+- STOGEN : add stochastic parametrizations (Issue #301)
+
 
 ### Fixed
 
@@ -37,3 +39,4 @@ Release changelog are available here : https://gitlab.inria.fr/croco-ocean/croco
   R. Benshila, S. Le Gac, P. Marchesiello 
 
 - New contributors : 
+  D.Gourves, Q.Jamet, L.Weiss
