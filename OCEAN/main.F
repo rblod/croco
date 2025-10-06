@@ -20,6 +20,7 @@
 !
 !======================================================================
 !
+!$pragma perf_regions include
 #if defined OA_COUPLING || defined OW_COUPLING
           USE mod_prism
 #endif
@@ -131,6 +132,10 @@
 # elif defined AGRIF
       call Agrif_MPI_Init(MPI_COMM_WORLD)
 # endif
+! initialize perf_regions (version with or without MPI) to use it for time measurements
+!$pr_timing_init_mpi(MPI_COMM_WORLD)
+#else 
+!$pr_timing_init()
 #endif /* MPI */
 !
 !  Initialize AGRIF nesting
@@ -909,12 +914,16 @@ CR      write(*,*) '  0' MYID
 ! Start Chrono
       start_time1=PMPI_Wtime()
 #endif
+! marker used measure duration of the time step loop using perf_regions
+!$pr_timing_start('timestep_loop')
 
       do iicroot=ntstart,ntimes+1
 #ifdef MPI_TIME
         start_time1_1=PMPI_Wtime()
 #endif
 
+! marker used measure duration of each time step using perf_regions
+!$pr_timing_start('step')
 #ifdef USE_CALENDAR
         if (mod(iicroot-1,ninfo) .eq. 0) then
           MPI_master_only write(stdout,'(a)') tool_sectodat(time_mars)
@@ -945,6 +954,8 @@ CR      write(*,*) '  0' MYID
         exe_time_1 = start_time1_2 - start_time1_1
           if (mynode.eq.0) write(97,*) exe_time_1
 #endif
+! perf_regions region end marker
+!$pr_timing_stop('step')
         if (may_day_flag.ne.0) goto 99     !-->  EXIT
       enddo                                !-->  end of time step
   99  continue                             ! SHUTDOWN:
@@ -955,6 +966,8 @@ CR      write(*,*) '  0' MYID
       MPI_master_only write(stdout,*) 'time time-stepping : ',exe_time
       MPI_master_only write(stdout,*) '*******************************'
 #endif
+! perf_regions region end marker                           
+!$pr_timing_stop('timestep_loop')    
       ! close netCDF files.
       call closecdf
 #ifdef XIOS
@@ -977,6 +990,8 @@ CR      write(*,*) '  0' MYID
 
  100  continue
 
+! output measurement results of from perf_regions and shut it down
+!$pr_timing_finalize()
 #ifdef MPI
       if (ierr.ne.0) call mpi_abort (MPI_COMM_WORLD, ierr)
       call MPI_Barrier(MPI_COMM_WORLD, ierr)  ! XIOS

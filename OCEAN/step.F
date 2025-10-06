@@ -15,6 +15,7 @@
 !
 #include "cppdefs.h"
       subroutine step()
+!$pragma perf_regions include
       implicit none
 #include "param.h"
 #include "scalars.h"
@@ -55,9 +56,15 @@ C$OMP END PARALLEL
       endif
       IF ((iif.GT.0).AND.(iif.LT.(nfast+1))) THEN
 #endif
+
+!$pr_timing_start('step2d')
+
 C$OMP PARALLEL
         call step2d_thread()
 C$OMP END PARALLEL
+
+!$pr_timing_stop('step2d')
+
 #ifdef SOLVE3D
       ENDIF
       IF (iif .EQ. (nfast+1)) then
