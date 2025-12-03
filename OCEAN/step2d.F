@@ -174,7 +174,16 @@ C$    trd=omp_get_thread_num()
 #  define LOCALLM Lm
 #  define LOCALMM Mm
 # endif
+
+! We define `MPI_OVERLAPPING_SCHWARZ_2D_EXTEND_IJ` to have the bounds extended for
+! latency hiding reasons
+! Note that Istr, Iend, Jstr, Jend are handed over by reference.
+! Therefore, we only need to modify it once for latency hiding.
+#define MPI_OVERLAPPING_SCHWARZ_2D_EXTEND_IJ
 # include "compute_auxiliary_bounds.h"
+
+
+
 !
 !======================================================================
 ! AB3 Forward Step: Computes zeta(n+1) and zetarhs
@@ -229,6 +238,7 @@ C$    trd=omp_get_thread_num()
         cff3= 0.281105
 # endif
       endif
+
 !
 # if defined EW_PERIODIC || defined MPI || !defined M2_HADV_UP3
       imin=IstrU-2
@@ -248,6 +258,34 @@ C$    trd=omp_get_thread_num()
       jmax=min(Jend+2,Mm+1)
 #  define JU_EXT_RANGE max(Jstr-2,0),min(Jend+2,Mm+1)
 # endif
+
+
+#ifdef MPI_OVERLAPPING_SCHWARZ_2D
+
+      if (lat_hid_2d_subtimestep .eq. 0) then
+        call exchange_r2d_lh_tile (IJ_ORIG, zeta(START_2D_ARRAY,kstp))
+        call exchange_u2d_lh_tile (IJ_ORIG, ubar(START_2D_ARRAY,kstp))
+        call exchange_v2d_lh_tile (IJ_ORIG, vbar(START_2D_ARRAY,kstp))
+
+        if (iic /= 1) then
+          ! In case we already did some time integration with multi-stepping,
+          ! we need to synchronize also the extended halo layers for the previous
+          ! multi-steps
+
+          ! TODO: Could be treated with pipelining, but required
+          ! more advanced async communication scheme.
+          call exchange_r2d_lh_tile (IJ_ORIG, zeta(START_2D_ARRAY,kbak))
+          call exchange_u2d_lh_tile (IJ_ORIG, ubar(START_2D_ARRAY,kbak))
+          call exchange_v2d_lh_tile (IJ_ORIG, vbar(START_2D_ARRAY,kbak))
+
+          call exchange_r2d_lh_tile (IJ_ORIG, zeta(START_2D_ARRAY,kold))
+          call exchange_u2d_lh_tile (IJ_ORIG, ubar(START_2D_ARRAY,kold))
+          call exchange_v2d_lh_tile (IJ_ORIG, vbar(START_2D_ARRAY,kold))
+        end if
+      endif
+
+#endif
+
 !
 !$acc kernels if(compute_on_device) default(present) async(1)
 
@@ -320,19 +358,20 @@ C$    trd=omp_get_thread_num()
 
 # ifdef M2_HADV_UP3
 #  if defined EW_PERIODIC || defined NS_PERIODIC || defined  MPI
-      call exchange_u2d_tile (Istr,Iend,Jstr,Jend,
-     &                   urhs(START_2D_ARRAY))
-      call exchange_v2d_tile (Istr,Iend,Jstr,Jend,
-     &                   vrhs(START_2D_ARRAY))
-      call exchange_u2d_tile (Istr,Iend,Jstr,Jend,
-     &                   Duon (START_2D_ARRAY))
-      call exchange_v2d_tile (Istr,Iend,Jstr,Jend,
-     &                   Dvom(START_2D_ARRAY))
+
+#    ifdef MPI_OVERLAPPING_SCHWARZ_2D
+#      error "TODO: Also merge with latency hiding precompiler statement below"
+#    endif
+
+      call exchange_u2d_tile (IJ_ORIG, urhs(START_2D_ARRAY))
+      call exchange_v2d_tile (IJ_ORIG, vrhs(START_2D_ARRAY))
+      call exchange_u2d_tile (IJ_ORIG, Duon (START_2D_ARRAY))
+      call exchange_v2d_tile (IJ_ORIG, Dvom(START_2D_ARRAY))
 #  endif
 # endif
 
 # ifdef OBC_VOLCONS
-      call set_DUV_bc_tile (Istr,Iend,Jstr,Jend, Drhs, DUon,DVom)
+      call set_DUV_bc_tile (IJ_ORIG, Drhs, DUon,DVom)
 # endif
 
 # ifdef CVTK_DEBUG_ADVANCED
@@ -524,11 +563,14 @@ C$OMP END MASTER
       endif
 
 #  if defined BD_EXCHANGE
-      call exchange_r2d_tile (Istr,Iend,Jstr,Jend,
+#    ifdef MPI_OVERLAPPING_SCHWARZ_2D
+#      error "TODO"
+#    endif
+      call exchange_r2d_tile (IJ_ORIG,
      &                   Zt_avg3(START_2D_ARRAY,0))
-      call exchange_u2d_tile (Istr,Iend,Jstr,Jend,
+      call exchange_u2d_tile (IJ_ORIG,
      &                   du_avg3(START_2D_ARRAY,0))
-      call exchange_v2d_tile (Istr,Iend,Jstr,Jend,
+      call exchange_v2d_tile (IJ_ORIG,
      &                   dv_avg3(START_2D_ARRAY,0))
 #  endif
 
@@ -555,7 +597,7 @@ C$OMP END MASTER
 !$acc end kernels
 
 # ifdef WET_DRY
-      call wetdry_tile (Istr,Iend,Jstr,Jend)
+      call wetdry_tile (IJ_ORIG)
 !RB this barrier seems to have a benefic effect
 ! in some cases with wetdry but not sure it is
 ! the proper fix
@@ -1487,17 +1529,17 @@ C$OMP END MASTER
 !$acc end kernels
       if (iic.eq.ntstart .or. mod(iic,10).eq.0) then
         if (FIRST_2D_STEP) then
-          call zonavg_2d(Istr,Iend,Jstr,Jend,
+          call zonavg_2d(IJ_ORIG,
      &                   ubar(START_2D_ARRAY,knew),ubzon)
-          call zonavg_2d(Istr,Iend,Jstr,Jend,
+          call zonavg_2d(IJ_ORIG,
      &                   vbar(START_2D_ARRAY,knew),vbzon)
         endif
       endif
       if (iic.eq.ntstart) then
         if (FIRST_2D_STEP) then
-          call zonavg_2d(Istr,Iend,Jstr,Jend,
+          call zonavg_2d(IJ_ORIG,
      &                   ubclm(START_2D_ARRAY),ubclmzon)
-          call zonavg_2d(Istr,Iend,Jstr,Jend,
+          call zonavg_2d(IJ_ORIG,
      &                   vbclm(START_2D_ARRAY),vbclmzon)
         endif
       endif
@@ -1600,7 +1642,7 @@ C$OMP END MASTER
       call v2dbc_tile (Istr,Iend,Jstr,Jend, UFx)
 
 # ifdef OBC_VOLCONS
-      call obc_flux_tile (Istr,Iend,Jstr,Jend)
+      call obc_flux_tile (IJ_ORIG)
 # endif
 !
 !-----------------------------------------------------------------------
@@ -1763,14 +1805,25 @@ C$OMP END MASTER
 !
 !$acc end kernels
 # ifndef SOLVE3D
-      call diag_tile (Istr,Iend,Jstr,Jend, UFx,UFe)
+#   ifndef HPC_BENCH_SKIP_VALIDATION
+      call diag_tile (IJ_ORIG, UFx,UFe)
+#   endif
 # endif
 !
 !-----------------------------------------------------------------------
 !  Exchange boundary information.
 !-----------------------------------------------------------------------
 !
-# if defined BD_EXCHANGE
+#if defined BD_EXCHANGE
+
+#  ifdef MPI_OVERLAPPING_SCHWARZ_2D
+      ! Nothing to do here
+#  else /* MPI_OVERLAPPING_SCHWARZ_2D */
+
+!# ifdef BASIN      
+!      call exchange_r2d_1pts_tile (Istr,Iend,Jstr,Jend,
+!     &                   zeta(START_2D_ARRAY,knew))
+!# else
       call exchange_r2d_tile (Istr,Iend,Jstr,Jend,
      &                   zeta(START_2D_ARRAY,knew))
       call exchange_u2d_1pts_tile (Istr,Iend,Jstr,Jend,
@@ -1782,16 +1835,20 @@ C$OMP END MASTER
      &                   ust2d(START_2D_ARRAY))
       call exchange_v2d_tile (Istr,Iend,Jstr,Jend,
      &                   vst2d(START_2D_ARRAY))
-#  endif
-# endif
+
+#    endif
+#  endif /* ifdef MPI_OVERLAPPING_SCHWARZ_2D */
+#endif /* ifdef BD_EXCHANGE */
+
+
 !
 !
 !-----------------------------------------------------------------------
 !  Apply conservation requirements for nesting
 !-----------------------------------------------------------------------
 !
-!$acc kernels if(compute_on_device) default(present) async(1)
 # ifdef AGRIF
+!$acc kernels if(compute_on_device) default(present) async(1)
       if (.NOT.Agrif_Root()) THEN
         do j=Jstr-1,Jend+1
           do i=Istr-1,Iend+1
@@ -1812,11 +1869,14 @@ C$OMP END MASTER
         enddo
 
 #  if defined BD_EXCHANGE
-      call exchange_r2d_tile (Istr,Iend,Jstr,Jend,
+#    ifdef MPI_OVERLAPPING_SCHWARZ_2D
+#      error "TODO"
+#    endif
+      call exchange_r2d_tile (IJ_ORIG,
      &                        Zt_avg3(START_2D_ARRAY,iif))
-      call exchange_u2d_tile (Istr,Iend,Jstr,Jend,
+      call exchange_u2d_tile (IJ_ORIG,
      &                        DU_avg3(START_2D_ARRAY,iif))
-      call exchange_v2d_tile (Istr,Iend,Jstr,Jend,
+      call exchange_v2d_tile (IJ_ORIG,
      &                        DV_avg3(START_2D_ARRAY,iif))
 #  endif
 
@@ -1853,7 +1913,21 @@ C$OMP END MASTER
        endif
        endif
 #  endif
+
+# ifdef HPC_BENCH_SKIP_VALIDATION
+! Close the add kernel scipe here if we skip the next part
+!$acc end kernels
+# endif
+
 # endif /* AGRIF */
+
+
+#ifndef HPC_BENCH_SKIP_VALIDATION
+# ifndef AGRIF
+! If AGRIF wasn't used before, we need to open the kernel section here
+!$acc kernels if(compute_on_device) default(present) async(1)
+# endif
+
 !
 !-----------------------------------------------------------------------
 !  TEST FOR CFL VIOLATION. IF SO, PRINT AND STOP
@@ -1861,13 +1935,13 @@ C$OMP END MASTER
 !
       VMAXL=100.
       VMAX=0.
-      do j=Jstr,Jend
-        do i=Istr,Iend
+      do j=Jstr_orig,Jend_orig
+        do i=Istr_orig,Iend_orig
           VMAX=max(VMAX,abs(ubar(i,j,knew)))
         enddo
       enddo
-      do j=Jstr,Jend
-        do i=Istr,Iend
+      do j=Jstr_orig,Jend_orig
+        do i=Istr_orig,Iend_orig
           VMAX=max(VMAX,abs(vbar(i,j,knew)))
         enddo
       enddo
@@ -1888,14 +1962,21 @@ C$OMP END MASTER
 # endif
 
       IF (VMAX.GT.VMAXL) THEN
+#ifdef MPI_OVERLAPPING_SCHWARZ_2D
+!$acc update if(compute_on_device) 
+!$acc& host(ubar(Istr_orig:Iend_orig,Jstr_orig:Jend_orig,knew))
+!$acc update if(compute_on_device)
+!$acc& host(vbar(Istr_orig:Iend_orig,Jstr_orig:Jend_orig,knew))
+#else
 !$acc update if(compute_on_device) host(ubar(Istr:Iend,Jstr:Jend,knew))
 !$acc update if(compute_on_device) host(vbar(Istr:Iend,Jstr:Jend,knew))
-        cff1=maxval(abs(ubar(Istr:Iend,Jstr:Jend,knew)))
-        cff2=maxval(abs(vbar(Istr:Iend,Jstr:Jend,knew)))
+#endif
+        cff1=maxval(abs(ubar(Istr_orig:Iend_orig,Jstr_orig:Jend_orig,knew)))
+        cff2=maxval(abs(vbar(Istr_orig:Iend_orig,Jstr_orig:Jend_orig,knew)))
         IF (cff1>cff2) THEN
-          ijmax= maxloc(abs(ubar(Istr:Iend,Jstr:Jend,knew)))
+          ijmax= maxloc(abs(ubar(Istr_orig:Iend_orig,Jstr_orig:Jend_orig,knew)))
         ELSE
-          ijmax= maxloc(abs(vbar(Istr:Iend,Jstr:Jend,knew)))
+          ijmax= maxloc(abs(vbar(Istr_orig:Iend_orig,Jstr_orig:Jend_orig,knew)))
         ENDIF
         imax=ijmax(1)
         jmax=ijmax(2)
@@ -1934,6 +2015,9 @@ C$OMP END MASTER
 # else
         write(stdout,'(A,I6/)')    '  IIC        =',iic
 # endif
+        ! Flush stdout since it might not be printed due to buffering
+        call flush(stdout)
+
         may_day_flag=1
 # ifdef MPI
         call mpi_abort (MPI_COMM_WORLD, err)
@@ -1942,11 +2026,13 @@ C$OMP END MASTER
 # endif
       ENDIF
 
+#endif
+
 # ifdef SOLVE3D
       if (LAST_FAST_STEP) then
 !$acc wait
       endif
-# endif       
+# endif
       return
       end
 #else
