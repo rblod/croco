@@ -1,0 +1,3 @@
+[submodule "MIAOU"]
+	path = MIAOU
+	url = git@github.com:rblod/MIAOU.git
